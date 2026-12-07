@@ -5,7 +5,10 @@ import {
   obterImovel, listarAmbientes, listarFotosDoImovel, listarAssinaturas, gravarAssinatura,
   obterMeusDados, gravarMeusDados,
 } from './db.js';
-import { textoTermoCiencia, textoTermoRecusa, FOTOS_MUDARAM } from './dominio.js';
+import {
+  textoTermoCiencia, textoTermoRecusa, FOTOS_MUDARAM, TIPOS_DOCUMENTO, textoDocumento,
+} from './dominio.js';
+import { prepararFoto } from './foto.js';
 import { criarAreaAssinatura } from './area-assinatura.js';
 import { esc, dataHora, mostrarMensagem, abrirTelaCheia } from './util.js';
 
@@ -29,6 +32,7 @@ export async function telaAssinaturas(conteudo, imovel, { mostrarEstado, aoMudar
   let areas = {}; // bloco -> área de assinatura (criada quando o bloco abre pela primeira vez)
   let termo = '';
   let idsFotosConferidas = []; // fotos mostradas no formulário: são elas que a assinatura cobre
+  let fotoMorador = null; // foto do morador que acompanhou a vistoria (Blob JPEG carimbado), opcional
 
   const liberarUrls = () => { urls.forEach((u) => URL.revokeObjectURL(u)); urls = []; };
   const urlDe = (blob) => { const u = URL.createObjectURL(blob); urls.push(u); return u; };
@@ -122,11 +126,25 @@ export async function telaAssinaturas(conteudo, imovel, { mostrarEstado, aoMudar
     return [
       blocoFotos(),
       blocoPessoa('morador', 'Morador',
-        campoTexto('Nome do morador', 'moradorNome', imovel.ocupanteNome, 'autocapitalize="words"')
-        + campoTexto('Documento (opcional)', 'moradorDocumento', '', 'placeholder="RG ou CPF"'), true),
+        campoTexto('Nome completo do morador', 'moradorNome', imovel.ocupanteNome, 'autocapitalize="words"')
+        + `<fieldset class="campo"><legend>Tipo de documento</legend><div class="chips">${TIPOS_DOCUMENTO.map((t) => `
+            <label class="chip"><input type="radio" name="moradorDocumentoTipo" value="${t.valor}"><span>${t.rotulo}</span></label>`).join('')}
+          </div></fieldset>`
+        + campoTexto('Número do documento (opcional)', 'moradorDocumento', '', 'inputmode="text"')
+        + `<div class="campo"><span class="rotulo">Foto do morador que acompanhou a vistoria (opcional)</span>
+            <div data-foto-morador>${htmlFotoMorador()}</div>
+            <button type="button" class="botao botao-secundario" id="botao-foto-morador">${fotoMorador ? 'Tirar outra foto' : 'Tirar foto do morador'}</button>
+            <input type="file" accept="image/*" capture="user" id="entrada-foto-morador" hidden>
+          </div>`, true),
       blocoPessoa('vistoriador', 'Vistoriador',
         campoTexto('Nome do vistoriador', 'vistoriadorNome', nomeVistoriador ?? '', 'autocapitalize="words"'), false),
     ];
+  }
+
+  function htmlFotoMorador() {
+    return fotoMorador
+      ? `<button type="button" class="miniatura-foto miniatura-unica" data-ver-morador aria-label="Ver a foto inteira"><img src="${urlDe(fotoMorador)}" alt=""></button>`
+      : '<p class="ajuda">Peça licença ao morador. A foto sai no termo do laudo, ao lado do nome.</p>';
   }
 
   function htmlBloco(b, ultimo) {
@@ -160,7 +178,9 @@ export async function telaAssinaturas(conteudo, imovel, { mostrarEstado, aoMudar
     ].filter(Boolean);
     return `<div class="assinaturas-imagens">${pessoas.map((p) => `
       <figure><img src="${urlDe(p.assinatura)}" alt="Assinatura de ${esc(p.nome)}">
-        <figcaption>${p.rotulo}: ${esc(p.nome)}</figcaption></figure>`).join('')}</div>`;
+        <figcaption>${p.rotulo}: ${esc(p.nome)}${p.documento ? ` · ${esc(textoDocumento(p.documentoTipo, p.documento))}` : ''}</figcaption></figure>
+      ${p.foto ? `<figure><img src="${urlDe(p.foto)}" alt="Foto de ${esc(p.nome)}">
+        <figcaption>Foto de ${esc(p.nome)}</figcaption></figure>` : ''}`).join('')}</div>`;
   }
 
   function desenharFeita() {
@@ -307,7 +327,14 @@ export async function telaAssinaturas(conteudo, imovel, { mostrarEstado, aoMudar
         dados.testemunha = { nome: valor('testemunhaNome'), assinatura: pngOutro };
         dados.motivoRecusa = motivo();
       } else {
-        dados.ocupante = { nome: valor('moradorNome'), documento: valor('moradorDocumento'), assinatura: pngOutro };
+        dados.ocupante = {
+          nome: valor('moradorNome'),
+          documento: valor('moradorDocumento'),
+          documentoTipo: valor('moradorDocumento')
+            ? (conteudo.querySelector('input[name="moradorDocumentoTipo"]:checked')?.value ?? '') : '',
+          assinatura: pngOutro,
+          foto: fotoMorador,
+        };
       }
       await gravarAssinatura(imovel.id, dados);
     } catch (erro) {
@@ -333,6 +360,7 @@ export async function telaAssinaturas(conteudo, imovel, { mostrarEstado, aoMudar
     }
     mostrarEstado('ok', 'Salvo');
     colhendoNova = false;
+    fotoMorador = null;
     await carregar();
     desenhar();
     await aoMudarImovel(); // a situação pode ter passado para "Vistoriado"
@@ -340,12 +368,41 @@ export async function telaAssinaturas(conteudo, imovel, { mostrarEstado, aoMudar
     mostrarMensagem('Assinaturas gravadas.');
   }
 
+  // ---------- foto do morador ----------
+  conteudo.addEventListener('change', async (e) => {
+    if (e.target.id !== 'entrada-foto-morador') return;
+    const entrada = e.target;
+    const arquivo = entrada.files[0];
+    entrada.value = '';
+    if (!arquivo) return;
+    const botao = conteudo.querySelector('#botao-foto-morador');
+    botao.disabled = true;
+    botao.textContent = 'Preparando a foto…';
+    try {
+      fotoMorador = (await prepararFoto(arquivo, imovel)).foto;
+    } catch (erro) {
+      console.error(erro);
+      mostrarMensagem(erro.message, 'erro');
+    }
+    conteudo.querySelector('[data-foto-morador]').innerHTML = htmlFotoMorador();
+    botao.disabled = false;
+    botao.textContent = fotoMorador ? 'Tirar outra foto' : 'Tirar foto do morador';
+  });
+
   conteudo.addEventListener('submit', (e) => e.preventDefault());
   conteudo.addEventListener('click', async (e) => {
     const ver = e.target.closest('[data-ver-foto]');
     if (ver) {
       const foto = fotos.find((f) => f.id === ver.dataset.verFoto);
       if (foto) abrirTelaCheia(foto.blob);
+      return;
+    }
+    if (e.target.closest('[data-ver-morador]') && fotoMorador) {
+      abrirTelaCheia(fotoMorador);
+      return;
+    }
+    if (e.target.closest('#botao-foto-morador')) {
+      conteudo.querySelector('#entrada-foto-morador')?.click();
       return;
     }
     const limpar = e.target.closest('[data-limpar]');
@@ -373,6 +430,7 @@ export async function telaAssinaturas(conteudo, imovel, { mostrarEstado, aoMudar
       desenhar();
     } else if (e.target.closest('#cancelar-nova')) {
       colhendoNova = false;
+      fotoMorador = null;
       desenhar();
     }
   });

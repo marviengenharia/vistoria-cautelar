@@ -85,6 +85,57 @@ export const PATOLOGIAS = [
   { valor: 'madeira', rotulo: 'Madeira podre / cupim', grupo: 'Madeira' },
   { valor: 'outra', rotulo: 'Outra (descrever)', grupo: 'Outra' },
 ];
+/** Intensidade da patologia (escolhida em cada foto que tem patologia). */
+export const INTENSIDADES = [
+  { valor: 'leve', rotulo: 'Leve' },
+  { valor: 'moderada', rotulo: 'Moderada' },
+  { valor: 'grave', rotulo: 'Grave' },
+];
+
+/** Status de toda patologia registrada na vistoria cautelar (é sempre anterior à obra). */
+export const STATUS_PATOLOGIA = 'Anterior à obra';
+
+/** Instrumentos de medição usados na vistoria. */
+export const INSTRUMENTOS = [
+  { valor: 'fissurometro', rotulo: 'Fissurômetro' },
+  { valor: 'paquimetro', rotulo: 'Paquímetro' },
+  { valor: 'trena', rotulo: 'Trena' },
+  { valor: 'fita-metrica', rotulo: 'Fita métrica' },
+  { valor: 'bastao', rotulo: 'Bastão' },
+  { valor: 'nivel', rotulo: 'Nível' },
+  { valor: 'prumo', rotulo: 'Prumo' },
+];
+
+/** Áreas do imóvel que podem ser marcadas como vistoriadas. */
+export const AREAS_IMOVEL = [
+  { valor: 'fachada', rotulo: 'Fachada' },
+  { valor: 'sala', rotulo: 'Sala' },
+  { valor: 'quarto', rotulo: 'Quarto' },
+  { valor: 'cozinha', rotulo: 'Cozinha' },
+  { valor: 'banheiro', rotulo: 'Banheiro' },
+  { valor: 'area-servico', rotulo: 'Área de serviço' },
+  { valor: 'garagem', rotulo: 'Garagem' },
+  { valor: 'quintal', rotulo: 'Quintal' },
+  { valor: 'muro', rotulo: 'Muro' },
+  { valor: 'calcada', rotulo: 'Calçada' },
+  { valor: 'area-externa', rotulo: 'Área externa' },
+  { valor: 'pavimento-superior', rotulo: 'Pavimento superior' },
+];
+
+/** Tipos de documento do morador. */
+export const TIPOS_DOCUMENTO = [
+  { valor: 'CPF', rotulo: 'CPF' },
+  { valor: 'RG', rotulo: 'RG' },
+  { valor: 'CNH', rotulo: 'CNH' },
+  { valor: 'Outro', rotulo: 'Outro' },
+];
+
+/** "CPF 000.000.000-00" (ou só o número, se não houver tipo). */
+export function textoDocumento(tipo, numero) {
+  if (!numero) return '';
+  return tipo && tipo !== 'Outro' ? `${tipo} ${numero}` : numero;
+}
+
 /** Marca especial: foto que mostra o local em bom estado. Não combina com as patologias. */
 export const SEM_PATOLOGIA = 'sem-patologia';
 
@@ -154,6 +205,13 @@ export function imovelVazio(id) {
     idadeAparente: '',
     conservacao: '',
     observacoes: '',
+    // vistoria
+    instrumentos: [], // valores de INSTRUMENTOS
+    areasVistoriadas: [], // valores de AREAS_IMOVEL
+    areasObservacao: '', // ex.: "não acessamos o 2º pavimento: morador ausente"
+    // localização no projeto (anexada na aba Laudo, mesmo depois da assinatura)
+    distanciaOffset: null, // m, do imóvel até o offset do projeto
+    localizacao: null, // { imagem (Blob JPEG), hash, anexadaEm }
     // recusa
     recusaMotivo: '',
     recusaTestemunha: '',

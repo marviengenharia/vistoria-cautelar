@@ -61,7 +61,7 @@ export default async function ({ page, base, ok }) {
     // o PDF guarda parênteses e barras invertidas com uma barra invertida na frente
     const comoNoPdf = (t) => t.replace(/[()\\]/g, '\\$&');
     const FIM = 278.5; // mm: abaixo disso só o rodapé e a faixa de rascunho
-    const TITULO = /^(Objetivo|Método|Identificação e localização|Características e estado de conservação|Relatório fotográfico|Quadro-resumo das patologias|Conclusão|Termo de ciência|Termo de Recusa|Descrições completas)$/;
+    const TITULO = /^(Objetivo e fundamentação|Método|Identificação e localização|Características e estado de conservação|Relatório fotográfico|Quadro-resumo das patologias|Conclusão|Limitações e declaração do vistoriador|Termo de ciência|Termo de Recusa|Observações completas|Foto georreferenciada e distância ao offset da obra)$/;
     const diagramacao = (s) => {
       const pags = textosPorPagina(s);
       return {
@@ -79,12 +79,14 @@ export default async function ({ page, base, ok }) {
         gps: { lat: -1.4436, lon: -48.4732, precisao: 6 }, ocupanteNome: 'Pessoa Fictícia', ocupanteCondicao: 'proprietario',
         uso: 'residencial', pavimentos: 2, estrutura: 'concreto-armado', cobertura: 'telha-ceramica',
         fundacao: 'nao-visivel', idadeAparente: '5-15', conservacao: 'regular', observacoes: 'Observação de teste.',
+        instrumentos: ['fissurometro', 'trena'], areasVistoriadas: ['sala', 'cozinha'],
+        areasObservacao: 'não acessamos o segundo pavimento (fictício)', distanciaOffset: 12.4,
       });
       const imovel = await db.obterImovel(im.id);
       await db.definirFachada(im.id, await foto(imovel, 'fachada.jpg'));
       const sala = await db.criarAmbiente(im.id, 'Sala');
       const f1 = await db.adicionarFoto(im.id, sala.id, await foto(imovel, 'sala.jpg'));
-      await db.atualizarFoto(f1.id, { patologias: ['trinca', 'umidade'], local: 'parede', abertura: 1.2, descricao: 'Trinca inclinada acima da porta.' });
+      await db.atualizarFoto(f1.id, { patologias: ['trinca', 'umidade'], local: 'parede', abertura: 1.2, intensidade: 'moderada', descricao: 'Trinca inclinada acima da porta.' });
       const f2 = await db.adicionarFoto(im.id, sala.id, await foto(imovel, 'retrato.jpg'));
       await db.atualizarFoto(f2.id, { patologias: ['sem-patologia'], local: 'piso' });
       return { id: im.id, sala, imovel };
@@ -97,9 +99,16 @@ export default async function ({ page, base, ok }) {
     await db.gravarAssinatura(a.id, {
       tipo: 'ciencia', texto: textoTermoCiencia({ id: a.id, data: new Date(), totalFotos: total }),
       inicio: new Date(Date.now() - 30 * 60000).toISOString(), idsFotosConferidas: await ids(a.id),
-      ocupante: { nome: 'Pessoa Fictícia', documento: '0000000', assinatura: await assinatura(1) },
+      ocupante: {
+        nome: 'Pessoa Fictícia', documento: '0000000', documentoTipo: 'CPF', assinatura: await assinatura(1),
+        foto: (await foto(a.imovel, 'retrato.jpg', ' · morador')).foto,
+      },
       vistoriador: { nome: 'Vistoriador Teste', assinatura: await assinatura(2) },
     });
+    // imagem de localização anexada depois da assinatura
+    const { reduzirImagem } = await import('/js/foto.js');
+    const loc = await reduzirImagem(await fixture('fachada.jpg'));
+    await db.atualizarImovel(a.id, { localizacao: { ...loc, anexadaEm: new Date().toISOString() } });
     const depois = await db.adicionarFoto(a.id, a.sala.id, await foto(a.imovel, 'sala.jpg', ' · depois'));
 
     let arquivo;
@@ -129,13 +138,26 @@ export default async function ({ page, base, ok }) {
       concordancia: s.includes(comoNoPdf('Foto incluída depois da assinatura (não consta deste termo): 4.')),
       diagramacao: diagramacao(s),
       semPatologia: s.includes('Sem patologia aparente'),
+      moradorNaCapa: s.includes(`${a.id} ${String.fromCharCode(0x97)} Pessoa Fict`), // "—" é o byte 0x97 no PDF
+      fundamentacao: s.includes('Fundamenta') && s.includes('NBR 16747'),
+      instrumentos: s.includes('Fissur') && s.includes('Trena'),
+      areas: s.includes('segundo pavimento'),
+      intensidade: s.includes('Intensidade') && s.includes('Moderada') && s.includes(comoNoPdf('Anterior à obra')),
+      documento: s.includes('CPF 0000000'),
+      fotoMorador: s.includes('Morador que acompanhou a vistoria'),
+      fiscalizacao: s.includes('Recebimento pela fiscaliza'),
+      offset: s.includes('12,4 m'),
+      limitacoes: s.includes('Limita'),
     };
+    out.a.localizacaoIntacta = contem(pdf, await bytes(loc.imagem));
     // fotos carimbadas entram byte a byte (sem recompressão) e o código completo aparece no termo
     const fotos = await db.listarFotosDoImovel(a.id);
     out.a.fotosIntactas = (await Promise.all(fotos.map(async (f) => contem(pdf, await bytes(f.blob))))).every(Boolean);
     const [ass] = await db.listarAssinaturas(a.id);
     out.a.codigos = ass.fotos.every((f) => s.includes(f.hash)) && s.includes(ass.codigo.slice(0, 4));
-    out.a.depoisForaDoTermo = !s.includes(depois.hash);
+    // cada foto tem o código completo na legenda; as assinadas aparecem de novo na lista do termo
+    const vezes = (h) => s.split(h).length - 1;
+    out.a.depoisForaDoTermo = vezes(depois.hash) === 1 && ass.fotos.every((f) => vezes(f.hash) === 2);
     await amostra('', a.id, { responsavel });
 
     // ---------- 2) sem assinatura: rascunho; sem CREA/ART só o nome ----------
@@ -200,7 +222,7 @@ export default async function ({ page, base, ok }) {
       const sd = texto(await bytes(await gerarLaudo(lg.id, { responsavel, comprimir: false })));
       out.d = {
         paginas: paginas(sd), continuacao: sd.includes(comoNoPdf('Sala (continuação)')),
-        descricoes: sd.includes('Descrições completas'), diagramacao: diagramacao(sd),
+        descricoes: sd.includes('Observações completas'), diagramacao: diagramacao(sd),
       };
       await amostra('-longo', lg.id, { responsavel });
     } catch (e) {
@@ -228,13 +250,21 @@ export default async function ({ page, base, ok }) {
   ok(b.semCrea, 'laudo sem CREA/ART: mostra só o nome');
   ok(c.recusa && !c.rascunho && c.testemunha, 'laudo de recusa: Termo de Recusa com a testemunha');
   ok(c.nome === c.nomeEsperado, `laudo sem endereço: nome ${c.nome}`);
+  ok(a.moradorNaCapa, 'laudo: capa com "IM-xxx — nome do morador"');
+  ok(a.fundamentacao && a.limitacoes, 'laudo: fundamentação legal, normas e limitações');
+  ok(a.instrumentos && a.areas, 'laudo: instrumentos e áreas vistoriadas (com observação)');
+  ok(a.intensidade, 'laudo: quadro-resumo com intensidade e status "Anterior à obra"');
+  ok(a.documento && a.fotoMorador, 'laudo: tipo de documento e foto do morador no termo');
+  ok(a.fiscalizacao, 'laudo: quadro de recebimento pela fiscalização');
+  ok(a.offset && a.localizacaoIntacta, 'laudo: seção 10 com a imagem de localização e a distância ao offset');
   ok(a.concordancia, 'laudo: "Foto incluída … (não consta deste termo): 4." no singular');
 
   const { d } = r;
   ok(!d.erro, `laudo com textos longos: gera sem erro${d.erro ? ` — ${d.erro}` : ''}`);
   ok(d.paginas >= a.paginas + 4, `laudo com textos longos: ${d.paginas} páginas (textos continuam nas seguintes)`);
   ok(d.continuacao, 'laudo: ambiente que continua na outra página repete o título "(continuação)"');
-  ok(d.descricoes, 'laudo: descrição de foto longa sai inteira em "Descrições completas"');
+  ok(d.descricoes, 'laudo: descrição de foto longa sai inteira em "Observações completas"');
+  ok(d.paginas >= 9, `laudo com 6 fotos: ${d.paginas} páginas (1 foto por página)`);
   for (const [nome, x] of Object.entries({ assinado: a, rascunho: b, recusa: c, longo: d })) {
     const g = x.diagramacao ?? {};
     ok(g.paginasLidas && g.semVazar, `laudo ${nome}: nenhum texto abaixo do limite do conteúdo (só rodapé/faixa)`);

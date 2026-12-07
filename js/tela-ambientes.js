@@ -4,7 +4,7 @@ import {
   listarFotos, adicionarFoto, atualizarFoto, excluirFoto, obterFoto, obterImovel, listarAssinaturas,
 } from './db.js';
 import {
-  AMBIENTES_SUGERIDOS, PATOLOGIAS, SEM_PATOLOGIA, PATOLOGIAS_COM_ABERTURA, LOCAIS_FOTO,
+  AMBIENTES_SUGERIDOS, PATOLOGIAS, SEM_PATOLOGIA, PATOLOGIAS_COM_ABERTURA, LOCAIS_FOTO, INTENSIDADES,
 } from './dominio.js';
 import { prepararFoto } from './foto.js';
 import { esc, dataHora, mostrarMensagem, abrirTelaCheia } from './util.js';
@@ -292,6 +292,12 @@ export async function telaAmbientes(conteudo, imovel, { mostrarEstado, aoMudarIm
             <label class="chip"><input type="radio" name="local" value="${l.valor}" ${foto.local === l.valor ? 'checked' : ''}><span>${l.rotulo}</span></label>`).join('')}
           </div>
         </fieldset>
+        <fieldset class="campo" data-intensidade>
+          <legend>Intensidade</legend>
+          <div class="chips">${INTENSIDADES.map((n) => `
+            <label class="chip"><input type="radio" name="intensidade" value="${n.valor}" ${foto.intensidade === n.valor ? 'checked' : ''}><span>${n.rotulo}</span></label>`).join('')}
+          </div>
+        </fieldset>
         <label class="campo" data-abertura>
           <span class="rotulo">Abertura medida (mm)</span>
           <input type="number" name="abertura" value="${esc(foto.abertura)}" min="0" step="0.05" inputmode="decimal">
@@ -315,6 +321,7 @@ export async function telaAmbientes(conteudo, imovel, { mostrarEstado, aoMudarIm
     const form = caixa.querySelector('form');
     const indicador = caixa.querySelector('.salvamento');
     const campoAbertura = caixa.querySelector('[data-abertura]');
+    const campoIntensidade = caixa.querySelector('[data-intensidade]');
     let temporizador = null;
     let gravando = Promise.resolve();
     let sujo = false;
@@ -323,12 +330,14 @@ export async function telaAmbientes(conteudo, imovel, { mostrarEstado, aoMudarIm
       patologias: [...form.querySelectorAll('input[name="patologia"]:checked')].map((c) => c.value),
       local: form.querySelector('input[name="local"]:checked')?.value ?? '',
       abertura: form.elements.abertura.value === '' ? null : Number(form.elements.abertura.value),
+      intensidade: form.querySelector('input[name="intensidade"]:checked')?.value ?? '',
       descricao: form.elements.descricao.value,
     });
 
     const mostrarAbertura = () => {
       const marcadas = lerFormulario().patologias;
       campoAbertura.hidden = !marcadas.some((p) => PATOLOGIAS_COM_ABERTURA.includes(p));
+      campoIntensidade.hidden = !marcadas.some((p) => p !== SEM_PATOLOGIA);
     };
     mostrarAbertura();
 

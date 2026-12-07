@@ -9,7 +9,8 @@ import '../vendor/jspdf/jspdf.umd.min.js';
 import { obterImovelCompleto } from './db.js';
 import {
   STATUS, USOS, ESTRUTURAS, COBERTURAS, FUNDACOES, IDADES, CONSERVACOES, PATOLOGIAS, LOCAIS_FOTO,
-  CONDICOES_OCUPANTE, SEM_PATOLOGIA, PATOLOGIAS_COM_ABERTURA, NOME_AMBIENTE_FACHADA, rotuloDe,
+  CONDICOES_OCUPANTE, SEM_PATOLOGIA, PATOLOGIAS_COM_ABERTURA, NOME_AMBIENTE_FACHADA, INTENSIDADES,
+  STATUS_PATOLOGIA, INSTRUMENTOS, AREAS_IMOVEL, textoDocumento, rotuloDe,
 } from './dominio.js';
 import { numeroBr } from './util.js';
 import { OBRA, LOGO_URL, TEXTOS } from './obra.js';
@@ -373,9 +374,13 @@ export async function gerarLaudo(imovelId, { responsavel, comprimir = true } = {
   fonte('negrito', 25, AZUL);
   escrever('Laudo de Vistoria Cautelar', MARGEM, y);
   escrever('de Vizinhança', MARGEM, y + 9.5);
-  y += 24;
-  fonte('negrito', 40, AZUL);
-  escrever(imovel.id, MARGEM, y);
+  y += 23;
+  // "IM-008 — Nome do morador": a letra diminui até caber numa linha
+  const tituloCapa = limpar(imovel.ocupanteNome?.trim() ? `${imovel.id} — ${imovel.ocupanteNome.trim()}` : imovel.id);
+  let tamanhoTitulo = 30;
+  fonte('negrito', tamanhoTitulo, AZUL);
+  while (doc.getTextWidth(tituloCapa) > UTIL && tamanhoTitulo > 16) fonte('negrito', --tamanhoTitulo, AZUL);
+  doc.text(cortar(tituloCapa, UTIL, 1)[0], MARGEM, y);
   y += 9;
   fonte('negrito', 11, TEXTO);
   const linhasObra = quebrar(`Obra: ${OBRA.nome}`, 155);
@@ -383,7 +388,7 @@ export async function gerarLaudo(imovelId, { responsavel, comprimir = true } = {
   y += linhasObra.length * entrelinha(11) + 2;
 
   const fotoFachada = imovel.fachada && fotos.find((f) => f.id === imovel.fachada.fotoId);
-  const alturaFachada = 92;
+  const alturaFachada = 86;
   if (fotoFachada) {
     await fotoNaCaixa(fotoFachada, MARGEM, y, UTIL, alturaFachada);
   } else {
@@ -393,7 +398,9 @@ export async function gerarLaudo(imovelId, { responsavel, comprimir = true } = {
     fonte('normal', 10, CINZA);
     escrever('Sem foto da fachada', LARGURA / 2, y + alturaFachada / 2, { align: 'center' });
   }
-  y += alturaFachada + 8;
+  fonte('negrito', 8, VERMELHO);
+  escrever('FOTO DA FACHADA DO IMÓVEL', LARGURA / 2, y + alturaFachada + 4, { align: 'center' });
+  y += alturaFachada + 11;
 
   const localizacao = [imovel.estaca && `Estaca ${imovel.estaca}`, LADO_EXTENSO[imovel.lado]].filter(Boolean).join(', ');
   const rotuloStatus = rotuloDe(STATUS, imovel.status) || imovel.status;
@@ -450,10 +457,20 @@ export async function gerarLaudo(imovelId, { responsavel, comprimir = true } = {
   // 1–4: objetivo, método, identificação, características
   // =====================================================================
   novaPagina();
-  titulo(1, 'Objetivo', inicioParagrafo(TEXTOS.objetivo));
+  titulo(1, 'Objetivo e fundamentação', inicioParagrafo(TEXTOS.objetivo));
   paragrafo(TEXTOS.objetivo);
+  paragrafo(TEXTOS.fundamentacao);
+  paragrafo(TEXTOS.normas);
+  paragrafo(TEXTOS.conceitos);
   titulo(2, 'Método', inicioParagrafo(TEXTOS.metodo(tipo)));
   paragrafo(TEXTOS.metodo(tipo));
+  paragrafo(TEXTOS.escala);
+  const listaDe = (opcoes, valores) => (valores ?? []).map((v) => rotuloDe(opcoes, v) || v);
+  const instrumentos = listaDe(INSTRUMENTOS, imovel.instrumentos);
+  const areas = listaDe(AREAS_IMOVEL, imovel.areasVistoriadas);
+  paragrafo(`**Instrumentos de medição:** ${instrumentos.length ? `${instrumentos.join(', ')}.` : SEM_INFO}`);
+  paragrafo(`**Áreas vistoriadas:** ${areas.length ? `${areas.join(', ')}.` : SEM_INFO}`
+    + (imovel.areasObservacao?.trim() ? ` Observação: ${imovel.areasObservacao.trim()}` : ''));
 
   titulo(3, 'Identificação e localização');
   const gps = imovel.gps
@@ -467,35 +484,35 @@ export async function gerarLaudo(imovelId, { responsavel, comprimir = true } = {
   ficha([
     ['Endereço', enderecoCompleto],
     ['Ponto de referência', imovel.referencia || SEM_INFO],
-    ['Estaca / lado', [imovel.estaca, LADO_EXTENSO[imovel.lado]].filter(Boolean).join(' / ') || SEM_INFO],
+    ['Estaca / lado da obra', [imovel.estaca, LADO_EXTENSO[imovel.lado]].filter(Boolean).join(' / ') || SEM_INFO],
     ['Distância à borda da obra', distancia],
     ['Coordenadas GPS', gps],
-    ['Ocupante', ocupante],
+    ['Ocupante / morador', ocupante],
   ]);
 
   titulo(4, 'Características e estado de conservação');
   const conservacao = rotuloDe(CONSERVACOES, imovel.conservacao);
   ficha([
-    ['Uso', rotuloDe(USOS, imovel.uso) || SEM_INFO],
-    ['Pavimentos', imovel.pavimentos != null && imovel.pavimentos !== '' ? String(imovel.pavimentos) : SEM_INFO],
-    ['Estrutura', rotuloDe(ESTRUTURAS, imovel.estrutura) || SEM_INFO],
-    ['Cobertura', rotuloDe(COBERTURAS, imovel.cobertura) || SEM_INFO],
+    ['Utilização do imóvel', rotuloDe(USOS, imovel.uso) || SEM_INFO],
+    ['Nº de pavimentos', imovel.pavimentos != null && imovel.pavimentos !== '' ? String(imovel.pavimentos) : SEM_INFO],
+    ['Tipo de estrutura', rotuloDe(ESTRUTURAS, imovel.estrutura) || SEM_INFO],
+    ['Tipo de cobertura', rotuloDe(COBERTURAS, imovel.cobertura) || SEM_INFO],
     ['Fundação aparente', rotuloDe(FUNDACOES, imovel.fundacao) || SEM_INFO],
     ['Idade aparente', rotuloDe(IDADES, imovel.idadeAparente) || SEM_INFO],
-    ['Estado de conservação', conservacao ? { texto: conservacao, estilo: 'negrito' } : SEM_INFO],
+    ['Estado de conservação (NBR 16747)', conservacao ? { texto: conservacao.toUpperCase(), estilo: 'negrito' } : SEM_INFO],
     ['Observações', imovel.observacoes || '—'],
   ]);
 
   // =====================================================================
-  // 5: relatório fotográfico (2 fotos por linha, foto inteira, legenda)
+  // 5: relatório fotográfico (1 foto por página, foto inteira, legenda embaixo)
   // =====================================================================
   novaPagina();
   titulo(5, 'Relatório fotográfico');
-  const COLUNA = (UTIL - 6) / 2;
-  const ALTURA_FOTO = 62;
-  const TAM_LEGENDA = 8.5;
-  const MAX_LINHAS_DESCRICAO = 10;
+  const ALTURA_MAX_FOTO = 175;
+  const TAM_LEGENDA = 9;
+  const MAX_LINHAS_DESCRICAO = 12;
   const descricoesLongas = []; // descrição que não cabe na legenda sai inteira no fim da seção 5
+  const rotuloIntensidade = (foto) => rotuloDe(INTENSIDADES, foto.intensidade).toLowerCase();
 
   const legenda = ({ foto, ambiente, numero }) => {
     const local = rotuloDe(LOCAIS_FOTO, foto.local);
@@ -503,37 +520,42 @@ export async function gerarLaudo(imovelId, { responsavel, comprimir = true } = {
       .filter(Boolean).join(', ');
     const trechos = [
       { texto: `Foto ${numero}`, estilo: 'negrito', cor: AZUL, inteiro: true },
-      { texto: ` — ${onde}` },
+      { texto: ` — ${onde}`, estilo: 'negrito' },
       { texto: '\n' },
     ];
     const patologias = (foto.patologias ?? []).filter((p) => p !== SEM_PATOLOGIA);
     if (patologias.length) {
+      trechos.push({ texto: 'Patologia: ', cor: VERMELHO });
       trechos.push({ texto: patologias.map(rotuloPatologia).join(' · '), estilo: 'negrito', cor: VERMELHO });
+      if (rotuloIntensidade(foto)) trechos.push({ texto: ` · intensidade ${rotuloIntensidade(foto)}` });
       const medida = foto.abertura != null && foto.abertura !== '' && patologias.some((p) => PATOLOGIAS_COM_ABERTURA.includes(p));
       if (medida) trechos.push({ texto: ` · abertura ${Number(foto.abertura).toLocaleString('pt-BR')} mm` });
     } else if (foto.patologias?.includes(SEM_PATOLOGIA)) {
       trechos.push({ texto: 'Sem patologia aparente', estilo: 'negrito', cor: VERDE });
     } else {
-      trechos.push({ texto: 'Patologia não informada', cor: CINZA });
+      trechos.push({ texto: 'Patologia: não informada', cor: CINZA });
     }
     trechos.push({ texto: '\n' });
     if (foto.descricao) {
       fonte('normal', TAM_LEGENDA);
-      if (quebrar(foto.descricao, COLUNA - 2).length > MAX_LINHAS_DESCRICAO) {
-        for (const l of cortar(foto.descricao, COLUNA - 2, MAX_LINHAS_DESCRICAO)) {
-          trechos.push({ texto: l, inteiro: true }, { texto: '\n' });
-        }
-        trechos.push({ texto: 'Descrição completa no fim do relatório fotográfico.', cor: CINZA }, { texto: '\n' });
+      const rotuloObs = { texto: 'Observação do vistoriador: ', estilo: 'negrito' };
+      if (quebrar(`Observação do vistoriador: ${foto.descricao}`, UTIL - 2).length > MAX_LINHAS_DESCRICAO) {
+        const linhas = cortar(`Observação do vistoriador: ${foto.descricao}`, UTIL - 2, MAX_LINHAS_DESCRICAO);
+        linhas[0] = linhas[0].replace(/^Observação do vistoriador: /, '');
+        trechos.push(rotuloObs);
+        for (const l of linhas) trechos.push({ texto: l, inteiro: true }, { texto: '\n' });
+        trechos.push({ texto: 'Observação completa no fim do relatório fotográfico.', cor: CINZA }, { texto: '\n' });
         descricoesLongas.push({ numero, texto: foto.descricao });
       } else {
-        trechos.push({ texto: foto.descricao }, { texto: '\n' });
+        trechos.push(rotuloObs, { texto: foto.descricao }, { texto: '\n' });
       }
     }
-    trechos.push({ texto: `Tirada em ${dataHoraSeg(foto.tiradaEm)}` });
+    trechos.push({ texto: `Tirada em ${dataHoraSeg(foto.tiradaEm)}`, cor: CINZA });
     if (foto.entrouEm && Math.abs(new Date(foto.entrouEm) - new Date(foto.tiradaEm)) > 10 * 60000) {
-      trechos.push({ texto: ` · no app em ${dataHoraSeg(foto.entrouEm)}` });
+      trechos.push({ texto: ` · no app em ${dataHoraSeg(foto.entrouEm)}`, cor: CINZA });
     }
-    trechos.push({ texto: ' · ' }, { texto: agrupar(String(foto.hash).slice(0, 16)), estilo: 'mono', cor: CINZA, tamanho: 7.5, inteiro: true });
+    trechos.push({ texto: ' · SHA-256: ', cor: CINZA },
+      { texto: String(foto.hash ?? ''), estilo: 'mono', cor: CINZA, tamanho: 7, inteiro: true });
     if (depoisDaAssinatura(foto)) {
       trechos.push({ texto: '\n' }, { texto: 'Foto incluída depois da assinatura (fora do termo)', estilo: 'negrito', cor: CINZA });
     }
@@ -546,10 +568,10 @@ export async function gerarLaudo(imovelId, { responsavel, comprimir = true } = {
     return lista;
   }, [[]]).filter((b) => b.length);
   const medirLegenda = (trechos) => blocos(trechos)
-    .reduce((soma, b) => soma + textoRico(b, 0, 0, COLUNA, TAM_LEGENDA, false), 0);
+    .reduce((soma, b) => soma + textoRico(b, 0, 0, UTIL, TAM_LEGENDA, false), 0);
   const escreverLegenda = (trechos, x, yy) => {
     let pos = yy + TAM_LEGENDA * PT;
-    for (const b of blocos(trechos)) pos += textoRico(b, x, pos, COLUNA, TAM_LEGENDA);
+    for (const b of blocos(trechos)) pos += textoRico(b, x, pos, UTIL, TAM_LEGENDA);
   };
 
   const ALTURA_TITULO_AMBIENTE = 10;
@@ -563,39 +585,30 @@ export async function gerarLaudo(imovelId, { responsavel, comprimir = true } = {
   }
 
   if (!grupos.length) paragrafo('Nenhuma foto registrada.');
+  let primeiraFoto = true;
   for (const { ambiente, fotos: lista } of grupos) {
-    const linhas = [];
-    for (let i = 0; i < lista.length; i += 2) linhas.push(lista.slice(i, i + 2));
-    for (const par of linhas) {
-      par.legendas = par.map(legenda);
-      par.altura = ALTURA_FOTO + 2 + Math.max(...par.legendas.map(medirLegenda));
-    }
-    for (const [i, par] of linhas.entries()) {
-      if (i === 0) {
-        garantir(ALTURA_TITULO_AMBIENTE + par.altura); // título do ambiente junto da primeira linha
-        tituloAmbiente(ambiente.nome);
-      } else if (y + par.altura > FIM_CONTEUDO) {
-        novaPagina();
-        tituloAmbiente(`${ambiente.nome} (continuação)`);
-      }
-      for (const [j, item] of par.entries()) {
-        const x = MARGEM + j * (COLUNA + 6);
-        await fotoNaCaixa(item.foto, x, y, COLUNA, ALTURA_FOTO);
-        escreverLegenda(par.legendas[j], x, y + ALTURA_FOTO + 2);
-      }
-      y += par.altura + 5;
+    for (const [i, item] of lista.entries()) {
+      if (!primeiraFoto) novaPagina();
+      primeiraFoto = false;
+      tituloAmbiente(`Ambiente: ${ambiente.nome}${i > 0 ? ' (continuação)' : ''}`);
+      const trechos = legenda(item);
+      const alturaLegenda = medirLegenda(trechos);
+      const alturaFoto = Math.min(ALTURA_MAX_FOTO, FIM_CONTEUDO - y - 3 - alturaLegenda);
+      await fotoNaCaixa(item.foto, MARGEM, y, UTIL, alturaFoto);
+      escreverLegenda(trechos, MARGEM, y + alturaFoto + 2);
+      y += alturaFoto + 2 + alturaLegenda + 3;
     }
   }
   if (descricoesLongas.length) {
-    garantir(ALTURA_TITULO_AMBIENTE + 3 * entrelinha(9));
-    tituloAmbiente('Descrições completas');
+    novaPagina();
+    tituloAmbiente('Observações completas');
     for (const { numero, texto } of descricoesLongas) {
       paragrafo([{ texto: `Foto ${numero}: `, estilo: 'negrito', cor: AZUL }, { texto }], 9);
     }
   }
 
   // =====================================================================
-  // 6–8: quadro-resumo, conclusão, termo
+  // 6–10: quadro-resumo, conclusão, limitações, termo, localização no projeto
   // =====================================================================
   novaPagina();
   titulo(6, 'Quadro-resumo das patologias', 15);
@@ -610,15 +623,19 @@ export async function gerarLaudo(imovelId, { responsavel, comprimir = true } = {
     else semClassificacao += 1;
     for (const p of patologias) {
       const abertura = PATOLOGIAS_COM_ABERTURA.includes(p) && foto.abertura != null && foto.abertura !== ''
-        ? `${Number(foto.abertura).toLocaleString('pt-BR')} mm` : '—';
-      linhasResumo.push([String(numero), ambiente.nome, rotuloPatologia(p), rotuloDe(LOCAIS_FOTO, foto.local) || '—', abertura]);
+        ? Number(foto.abertura).toLocaleString('pt-BR') : '—';
+      linhasResumo.push([
+        String(numero), ambiente.nome, rotuloPatologia(p), rotuloDe(LOCAIS_FOTO, foto.local) || '—', abertura,
+        rotuloDe(INTENSIDADES, foto.intensidade) || '—', STATUS_PATOLOGIA,
+      ]);
     }
   }
   if (linhasResumo.length) {
     tabela([
-      { titulo: 'Foto', largura: 16 }, { titulo: 'Ambiente', largura: 38 }, { titulo: 'Patologia', largura: 70 },
-      { titulo: 'Local', largura: 28 }, { titulo: 'Abertura', largura: UTIL - 152 },
-    ], linhasResumo, { tamanho: 9 });
+      { titulo: 'Foto', largura: 12 }, { titulo: 'Ambiente', largura: 27 }, { titulo: 'Patologia', largura: 45 },
+      { titulo: 'Local do ambiente', largura: 22 }, { titulo: 'Abertura (mm)', largura: 19 },
+      { titulo: 'Intensidade', largura: 23 }, { titulo: 'Status', largura: UTIL - 148 },
+    ], linhasResumo, { tamanho: 8.5 });
   } else {
     paragrafo('Nenhuma patologia registrada nas fotos.');
   }
@@ -637,12 +654,30 @@ export async function gerarLaudo(imovelId, { responsavel, comprimir = true } = {
   titulo(7, 'Conclusão', inicioParagrafo(textoConclusao));
   paragrafo(textoConclusao);
 
+  const limitacoes = [...TEXTOS.limitacoes];
+  if (imovel.areasObservacao?.trim()) limitacoes.splice(2, 0, `Áreas não vistoriadas: ${imovel.areasObservacao.trim()}`);
+  titulo(8, 'Limitações e declaração do vistoriador', inicioParagrafo(limitacoes[0]));
+  for (const item of limitacoes) {
+    const passo = entrelinha(10);
+    const linhas = comporRico(negritos(item), UTIL - 6, 10);
+    garantir(Math.min(linhas.length, 2) * passo);
+    doc.setFillColor(...TEXTO);
+    doc.circle(MARGEM + 1.5, y + 10 * PT * 0.65, 0.6, 'F');
+    for (const linha of linhas) {
+      garantir(passo);
+      desenharLinhaRica(linha, MARGEM + 6, y + 10 * PT, 10);
+      y += passo;
+    }
+    y += 1;
+  }
+  y += 2;
+
   // termo num quadro; se o texto for maior que o espaço, o quadro continua na página seguinte
   const textoTermo = assinatura ? assinatura.texto : 'Termo ainda não assinado.';
   const passoTermo = entrelinha(10.5);
   fonte('normal', 10.5);
   let restoTermo = quebrar(textoTermo, UTIL - 10);
-  titulo(8, tipo === 'recusa' ? 'Termo de Recusa' : 'Termo de ciência',
+  titulo(9, tipo === 'recusa' ? 'Termo de Recusa' : 'Termo de ciência',
     2 + Math.min(restoTermo.length, 3) * passoTermo + 8);
   y += 2;
   while (restoTermo.length) {
@@ -661,15 +696,16 @@ export async function gerarLaudo(imovelId, { responsavel, comprimir = true } = {
   }
   y += 4;
 
-  if (assinatura) {
-    if (tipo === 'recusa' && assinatura.motivoRecusa && !assinatura.texto.includes(assinatura.motivoRecusa)) {
-      paragrafo([{ texto: 'Motivo da recusa: ', estilo: 'negrito' }, { texto: assinatura.motivoRecusa }]);
-    }
-    const pessoas = [
-      ['ocupante', 'Ocupante'], ['testemunha', 'Testemunha'], ['vistoriador', 'Vistoriador'],
-    ].filter(([papel]) => assinatura[papel]).map(([papel, rotulo]) => ({ ...assinatura[papel], rotulo }));
-    const LARG_ASS = (UTIL - 10) / 2;
-    const ALT_ASS = 22;
+  if (tipo !== 'recusa') paragrafo(TEXTOS.termoCiencia);
+
+  const LARG_ASS = (UTIL - 10) / 2;
+  const ALT_ASS = 22;
+  const registroResponsavel = [
+    responsavel?.crea && (/^CREA/i.test(responsavel.crea) ? responsavel.crea : `CREA ${responsavel.crea}`),
+    responsavel?.art && `ART ${responsavel.art}`,
+  ].filter(Boolean).join(' · ');
+  /** Pares de assinaturas lado a lado: linha, imagem (se houver), nome completo embaixo e o registro. */
+  async function linhasDeAssinatura(pessoas) {
     for (let i = 0; i < pessoas.length; i += 2) {
       garantir(ALT_ASS + 16);
       y += 4;
@@ -687,12 +723,48 @@ export async function gerarLaudo(imovelId, { responsavel, comprimir = true } = {
         doc.setLineWidth(0.3);
         doc.line(x, y + ALT_ASS, x + LARG_ASS, y + ALT_ASS);
         fonte('negrito', 9);
-        escrever(p.nome ?? '', x + LARG_ASS / 2, y + ALT_ASS + 4.5, { align: 'center' });
-        fonte('normal', 9);
-        escrever([p.rotulo, p.documento && `Doc. ${p.documento}`].filter(Boolean).join(' · '),
+        doc.text(cortar(p.nome || ' ', LARG_ASS, 1)[0], x + LARG_ASS / 2, y + ALT_ASS + 4.5, { align: 'center' });
+        fonte('normal', 8.5);
+        doc.text(cortar([p.rotulo, p.registro].filter(Boolean).join(' · '), LARG_ASS, 1)[0],
           x + LARG_ASS / 2, y + ALT_ASS + 8.6, { align: 'center' });
       }
       y += ALT_ASS + 12;
+    }
+  }
+
+  if (!assinatura) {
+    await linhasDeAssinatura([
+      { nome: responsavel?.nome ?? '', rotulo: 'Responsável técnico', registro: registroResponsavel },
+      { nome: imovel.ocupanteNome ?? '', rotulo: 'Ocupante / proprietário' },
+    ]);
+  }
+
+  if (assinatura) {
+    if (tipo === 'recusa' && assinatura.motivoRecusa && !assinatura.texto.includes(assinatura.motivoRecusa)) {
+      paragrafo([{ texto: 'Motivo da recusa: ', estilo: 'negrito' }, { texto: assinatura.motivoRecusa }]);
+    }
+    const pessoas = [
+      ['ocupante', 'Ocupante / proprietário'], ['testemunha', 'Testemunha'], ['vistoriador', 'Vistoriador'],
+    ].filter(([papel]) => assinatura[papel]).map(([papel, rotulo]) => ({
+      ...assinatura[papel],
+      rotulo,
+      registro: papel === 'vistoriador' ? registroResponsavel
+        : textoDocumento(assinatura[papel].documentoTipo, assinatura[papel].documento),
+    }));
+    await linhasDeAssinatura(pessoas);
+
+    // foto do morador que acompanhou a vistoria
+    const fotoOcupante = assinatura.ocupante?.foto;
+    if (fotoOcupante) {
+      const ALT_FOTO = 55;
+      garantir(ALT_FOTO + 10);
+      const bytes = await bytesDe(fotoOcupante);
+      const m = medidas(bytes) ?? { largura: 3, altura: 4 };
+      const escala = Math.min(70 / m.largura, ALT_FOTO / m.altura);
+      doc.addImage(bytes, 'JPEG', MARGEM, y, m.largura * escala, m.altura * escala, undefined, 'NONE');
+      fonte('normal', 8.5, CINZA);
+      escrever(`Morador que acompanhou a vistoria: ${assinatura.ocupante.nome ?? ''}`, MARGEM, y + m.altura * escala + 4);
+      y += m.altura * escala + 8;
     }
     y += 3;
     const inicio = assinatura.inicio ? ` · início da vistoria ${horaBr(assinatura.inicio, true)}` : '';
@@ -702,6 +774,34 @@ export async function gerarLaudo(imovelId, { responsavel, comprimir = true } = {
       { texto: 'Código de verificação da assinatura: ' },
       { texto: agrupar(assinatura.codigo), estilo: 'mono', cor: CINZA, tamanho: 7.5, inteiro: true },
     ], 9);
+  }
+
+  // recebimento pela fiscalização: espaço em branco para assinar ao receber o laudo
+  {
+    const ALT_QUADRO = 34;
+    garantir(ALT_QUADRO + 12);
+    y += 3;
+    fonte('negrito', 10.5, AZUL);
+    escrever('Recebimento pela fiscalização', MARGEM, y);
+    y += 3;
+    doc.setDrawColor(...AZUL);
+    doc.setLineWidth(0.4);
+    doc.rect(MARGEM, y, UTIL, ALT_QUADRO);
+    fonte('normal', 9.5);
+    escrever(TEXTOS.recebimento, MARGEM + 4, y + 6);
+    const campoLinha = (rotulo, x, yy, largura) => {
+      fonte('normal', 9, CINZA);
+      escrever(rotulo, x, yy);
+      doc.setDrawColor(34, 34, 34);
+      doc.setLineWidth(0.25);
+      doc.line(x + doc.getTextWidth(limpar(rotulo)) + 1.5, yy + 0.8, x + largura, yy + 0.8);
+    };
+    const meio = MARGEM + UTIL / 2;
+    campoLinha('Nome:', MARGEM + 4, y + 15, UTIL / 2 - 8);
+    campoLinha('Matrícula / cargo:', meio + 2, y + 15, UTIL / 2 - 6);
+    campoLinha('Data:', MARGEM + 4, y + 27, UTIL / 2 - 8);
+    campoLinha('Assinatura:', meio + 2, y + 27, UTIL / 2 - 6);
+    y += ALT_QUADRO + 4;
   }
 
   const listaCodigos = assinatura
@@ -731,6 +831,37 @@ export async function gerarLaudo(imovelId, { responsavel, comprimir = true } = {
       ? `Foto incluída depois da assinatura (não consta deste termo): ${depois[0]}.`
       : `Fotos incluídas depois da assinatura (não constam deste termo): ${depois.join(', ')}.`, 9);
   }
+
+  // =====================================================================
+  // 10: foto georreferenciada e distância ao offset (anexadas na aba Laudo, mesmo depois da assinatura)
+  // =====================================================================
+  novaPagina(); // título, texto e imagem juntos na mesma página
+  titulo(10, 'Foto georreferenciada e distância ao offset da obra', inicioParagrafo(TEXTOS.localizacao));
+  paragrafo(TEXTOS.localizacao);
+  const imagemLocalizacao = imovel.localizacao?.imagem;
+  if (imagemLocalizacao) {
+    const bytes = await bytesDe(imagemLocalizacao);
+    const m = medidas(bytes) ?? { largura: 4, altura: 3 };
+    const altura = Math.min(130, UTIL * m.altura / m.largura);
+    if (y + altura > FIM_CONTEUDO) novaPagina();
+    doc.setDrawColor(...LINHA);
+    doc.setLineWidth(0.25);
+    const escala = Math.min(UTIL / m.largura, altura / m.altura);
+    const w = m.largura * escala;
+    const h = m.altura * escala;
+    doc.addImage(bytes, 'JPEG', MARGEM + (UTIL - w) / 2, y, w, h, 'localizacao', 'NONE');
+    doc.rect(MARGEM + (UTIL - w) / 2, y, w, h);
+    y += h + 4;
+  } else {
+    paragrafo([{ texto: 'Imagem de localização ainda não anexada.', cor: CINZA }]);
+  }
+  const offset = imovel.distanciaOffset != null && imovel.distanciaOffset !== ''
+    ? `${Number(imovel.distanciaOffset).toLocaleString('pt-BR', { maximumFractionDigits: 2 })} m` : null;
+  ficha([
+    ['Coordenadas GPS', gps],
+    ['Estaca / lado da obra', [imovel.estaca, LADO_EXTENSO[imovel.lado]].filter(Boolean).join(' / ') || SEM_INFO],
+    ['Distância ao offset do projeto', offset ? { texto: offset, estilo: 'negrito' } : SEM_INFO],
+  ]);
 
   // =====================================================================
   // rodapé "página X de Y" e faixa de rascunho em todas as páginas

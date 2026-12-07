@@ -115,6 +115,34 @@ export async function processarFoto(arquivo, carimbo) {
 }
 
 /**
+ * Imagem sem carimbo (ex.: print do Google Maps ou do CAD com o imóvel e o offset), reduzida a
+ * 1600 px e gravada em JPEG.
+ * @returns {Promise<{ imagem: Blob, hash: string }>}
+ */
+export async function reduzirImagem(arquivo) {
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(arquivo, { imageOrientation: 'from-image' });
+  } catch {
+    throw new Error('Não foi possível ler essa imagem.');
+  }
+  try {
+    const escala = Math.min(1, LADO_MAIOR / Math.max(bitmap.width, bitmap.height));
+    const tela = document.createElement('canvas');
+    tela.width = Math.round(bitmap.width * escala);
+    tela.height = Math.round(bitmap.height * escala);
+    const ctx = tela.getContext('2d');
+    ctx.fillStyle = '#ffffff'; // PNG com fundo transparente não fica preto no JPEG
+    ctx.fillRect(0, 0, tela.width, tela.height);
+    ctx.drawImage(bitmap, 0, 0, tela.width, tela.height);
+    const imagem = await paraBlob(tela, 0.85);
+    return { imagem, hash: await impressaoDigital(imagem) };
+  } finally {
+    bitmap.close();
+  }
+}
+
+/**
  * Foto pronta para guardar: descobre a hora em que foi tirada, carimba e processa.
  * @returns {Promise<{ foto: Blob, miniatura: Blob, hash: string, tiradaEm: string, origemHora: string }>}
  */

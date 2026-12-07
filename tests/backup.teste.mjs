@@ -235,15 +235,20 @@ export default async function ({ page, browser, base, ok }) {
 
     const im = await db.criarImovel();
     const id = im.id;
-    await db.atualizarImovel(id, { endereco: 'Rua Restaurar, 2', estaca: '50', lado: 'LD' });
+    const imagemLoc = await jpg(12);
+    await db.atualizarImovel(id, {
+      endereco: 'Rua Restaurar, 2', estaca: '50', lado: 'LD', instrumentos: ['trena'], areasVistoriadas: ['sala'],
+      areasObservacao: 'sem acesso ao quintal', distanciaOffset: 7.5,
+      localizacao: { imagem: imagemLoc, hash: await impressaoDigital(imagemLoc), anexadaEm: new Date().toISOString() },
+    });
     await db.definirFachada(id, await processada(10));
     const sala = await db.criarAmbiente(id, 'Sala');
     const f1 = await db.adicionarFoto(id, sala.id, await processada(11));
-    await db.atualizarFoto(f1.id, { patologias: ['trinca'], local: 'parede', abertura: 0.5, descricao: 'teste' });
+    await db.atualizarFoto(f1.id, { patologias: ['trinca'], local: 'parede', abertura: 0.5, intensidade: 'leve', descricao: 'teste' });
     const ids = (await db.listarFotosDoImovel(id)).map((f) => f.id);
     await db.gravarAssinatura(id, {
       tipo: 'ciencia', texto: 'termo de teste', inicio: new Date().toISOString(), idsFotosConferidas: ids,
-      ocupante: { nome: 'Pessoa Teste', documento: '111', assinatura: png(5) },
+      ocupante: { nome: 'Pessoa Teste', documento: '111', documentoTipo: 'RG', assinatura: png(5), foto: await jpg(13) },
       testemunha: { nome: 'Testemunha Teste', assinatura: png(6) },
       vistoriador: { nome: 'Vistoriador Teste', assinatura: png(7) },
     });
@@ -265,7 +270,7 @@ export default async function ({ page, browser, base, ok }) {
     // byte trocado sem refazer o CRC: o zip acusa dano
     const cru = new Uint8Array(await arquivo.arrayBuffer());
     cru[Math.floor(cru.length / 2)] ^= 0xff;
-    const imagens = async (p) => ({ ...p, assinatura: await base64(p.assinatura) });
+    const imagens = async (p) => ({ ...p, assinatura: await base64(p.assinatura), ...(p.foto && { foto: await base64(p.foto) }) });
 
     return {
       id,
@@ -280,6 +285,8 @@ export default async function ({ page, browser, base, ok }) {
         j.fotos[trocada].hash = await impressaoDigital(new Blob([b]));
       }),
       pngByte: await adulterado((m, j) => { m.get(j.assinaturas[0].testemunha.assinatura)[50] ^= 0xff; }),
+      fotoMoradorByte: await adulterado((m, j) => { m.get(j.assinaturas[0].ocupante.foto)[100] ^= 0xff; }),
+      localizacaoByte: await adulterado((m, j) => { m.get(j.imovel.localizacao.arquivo)[100] ^= 0xff; }),
       // miniatura trocada por outra imagem (a miniatura não tem código de verificação)
       miniaturaTrocada: await adulterado(async (m, j) => {
         m.set(`miniaturas/${j.fotos[0].id}.jpg`, new Uint8Array(await (await jpg(99)).arrayBuffer()));
@@ -307,7 +314,12 @@ export default async function ({ page, browser, base, ok }) {
         nomeAmbienteNumero: await adulterado((m, j) => { j.ambientes[0].nome = 123; }),
       },
       danificado: await base64(new Blob([cru])),
-      imovel: { ...completo.imovel, fachada: { ...completo.imovel.fachada, miniatura: null } },
+      imovel: {
+        ...completo.imovel,
+        fachada: { ...completo.imovel.fachada, miniatura: null },
+        localizacao: { ...completo.imovel.localizacao, imagem: null },
+      },
+      loc64: await base64(completo.imovel.localizacao.imagem),
       fachadaMini64: await base64(completo.imovel.fachada.miniatura),
       ambientes: completo.ambientes,
       fotos: await Promise.all(completo.fotos.map(async ({ blob, miniatura, ...f }) => (
@@ -346,6 +358,8 @@ export default async function ({ page, browser, base, ok }) {
     out.erros = {
       fotoByte: await erroDe(o.fotoByte),
       pngByte: await erroDe(o.pngByte),
+      fotoMoradorByte: await erroDe(o.fotoMoradorByte),
+      localizacaoByte: await erroDe(o.localizacaoByte),
       fotoNaoAssinada: await erroDe(o.fotoNaoAssinada),
       formato2: await erroDe(o.formato2),
       danificado: await erroDe(o.danificado),
@@ -369,7 +383,11 @@ export default async function ({ page, browser, base, ok }) {
     await restaurarBackup(lido);
     const { imovel, ambientes, fotos, assinaturas } = await db.obterImovelCompleto(o.id);
 
-    out.imovel = canonico({ ...imovel, fachada: { ...imovel.fachada, miniatura: null } }) === canonico(o.imovel);
+    out.imovel = canonico({
+      ...imovel, fachada: { ...imovel.fachada, miniatura: null }, localizacao: { ...imovel.localizacao, imagem: null },
+    }) === canonico(o.imovel);
+    out.localizacao = imovel.localizacao.imagem instanceof Blob
+      && igual(await bytesDe(imovel.localizacao.imagem), deBase64(o.loc64));
     const fotoFachada = fotos.find((f) => f.id === imovel.fachada.fotoId);
     out.miniaturaFachada = imovel.fachada.miniatura instanceof Blob
       && igual(await bytesDe(imovel.fachada.miniatura), await bytesDe(await miniaturaDaFoto(fotoFachada.blob)))
@@ -386,13 +404,15 @@ export default async function ({ page, browser, base, ok }) {
     const [a] = assinaturas;
     const [oa] = o.assinaturas;
     const pessoas = ['ocupante', 'testemunha', 'vistoriador'];
-    const semImagens = (x) => ({ ...x, ...Object.fromEntries(pessoas.map((p) => [p, { ...x[p], assinatura: null }])) });
+    const semImagens = (x) => ({ ...x, ...Object.fromEntries(pessoas.map((p) => [p, { ...x[p], assinatura: null, foto: null }])) });
     out.assinatura = assinaturas.length === 1
       && canonico(semImagens(a)) === canonico(semImagens(oa))
       && (await db.codigoDaAssinatura(a)) === oa.codigo
       && pessoas.every((p) => a[p].assinatura.type === 'image/png')
       && (await Promise.all(pessoas.map(async (p) => igual(await bytesDe(a[p].assinatura), deBase64(oa[p].assinatura)))))
         .every(Boolean);
+    out.fotoMorador = a.ocupante.foto instanceof Blob && a.ocupante.documentoTipo === 'RG'
+      && igual(await bytesDe(a.ocupante.foto), deBase64(oa.ocupante.foto));
     try { await db.excluirFoto(fotos[0].id); out.trava = 'apagou'; } catch (e) { out.trava = e.message === FOTO_ASSINADA; }
     out.semPendencia = !(await imoveisSemBackup()).some((p) => p.id === o.id);
 
@@ -418,6 +438,10 @@ export default async function ({ page, browser, base, ok }) {
     `restaurar: PNG de assinatura trocado é recusado (${r2.erros.pngByte})`);
   ok(r2.erros.fotoNaoAssinada === `${nome}: a foto ${origem.fotoTrocadaN} não é a mesma que foi assinada.`,
     `restaurar: foto e hash trocados juntos são recusados pela assinatura (${r2.erros.fotoNaoAssinada})`);
+  ok(r2.erros.fotoMoradorByte === `${nome}: a assinatura 1 não confere com o código de verificação.`,
+    `restaurar: foto do morador trocada é recusada pela assinatura (${r2.erros.fotoMoradorByte})`);
+  ok(r2.erros.localizacaoByte === `${nome}: a imagem de localização não confere com o código de verificação.`,
+    `restaurar: imagem de localização trocada é recusada (${r2.erros.localizacaoByte})`);
   ok(r2.erros.formato2 === `${nome}: este backup foi feito por uma versão mais nova do app. Atualize o app e tente de novo.`,
     `restaurar: formato desconhecido é recusado (${r2.erros.formato2})`);
   ok(r2.erros.danificado === `${nome}: Arquivo de backup danificado.`, `restaurar: zip danificado (${r2.erros.danificado})`);
@@ -432,6 +456,8 @@ export default async function ({ page, browser, base, ok }) {
   ok(r2.ambientes, 'restaurar: ambientes iguais');
   ok(r2.fotos, 'restaurar: fotos byte a byte, ids, horas e hash iguais; miniaturas refeitas a partir das fotos');
   ok(r2.assinatura, 'restaurar: assinatura igual, PNG byte a byte, codigoDaAssinatura confere');
+  ok(r2.localizacao, 'restaurar: imagem de localização byte a byte');
+  ok(r2.fotoMorador, 'restaurar: foto do morador byte a byte e tipo de documento');
   ok(r2.trava === true, `restaurar: foto assinada continua sem poder ser apagada (${r2.trava})`);
   ok(r2.semPendencia, 'restaurar conta como backup feito');
   ok(r2.proximo, 'restaurar: numeração continua depois do imóvel restaurado');

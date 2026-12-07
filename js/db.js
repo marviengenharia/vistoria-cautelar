@@ -217,6 +217,7 @@ function registroFoto(imovelId, ambienteId, { foto, miniatura, hash, tiradaEm, o
     patologias: [],   // valores de PATOLOGIAS, ou [SEM_PATOLOGIA]
     local: '',        // valor de LOCAIS_FOTO
     abertura: null,   // mm, quando medida com fissurômetro
+    intensidade: '',  // valor de INTENSIDADES
     descricao: '',
   };
 }
@@ -242,9 +243,9 @@ export async function obterFoto(id) {
   return db.get('fotos', id);
 }
 
-const CAMPOS_CLASSIFICACAO = ['patologias', 'local', 'abertura', 'descricao'];
+const CAMPOS_CLASSIFICACAO = ['patologias', 'local', 'abertura', 'intensidade', 'descricao'];
 
-/** Grava a classificação da foto (patologias, local, abertura, descrição). A imagem nunca muda. */
+/** Grava a classificação da foto (patologias, local, abertura, intensidade, descrição). A imagem nunca muda. */
 export async function atualizarFoto(id, alteracoes) {
   const db = await bancoPronto;
   const tx = db.transaction(['fotos', 'imoveis'], 'readwrite');
@@ -373,8 +374,16 @@ const mesmoConjunto = (a, b) => {
  * Cada imagem de assinatura entra pelo próprio SHA-256.
  */
 export async function codigoDaAssinatura(registro) {
+  // tipo de documento e foto do morador vieram depois (2026-12): só entram no conteúdo quando
+  // existem, para o código das assinaturas antigas continuar o mesmo
   const pessoa = async (p) => (p
-    ? { nome: p.nome ?? null, documento: p.documento ?? null, assinatura: await impressaoDigital(p.assinatura) }
+    ? {
+      nome: p.nome ?? null,
+      documento: p.documento ?? null,
+      ...(p.documentoTipo && { documentoTipo: p.documentoTipo }),
+      assinatura: await impressaoDigital(p.assinatura),
+      ...(p.foto && { foto: await impressaoDigital(p.foto) }),
+    }
     : null);
   const conteudo = {
     tipo: registro.tipo ?? null,
@@ -402,7 +411,13 @@ export async function gravarAssinatura(imovelId, dados) {
   const fotos = (await listarFotosDoImovel(imovelId)).map((f) => ({ id: f.id, hash: f.hash }));
   if (!mesmoConjunto(fotos.map((f) => f.id), conferidas)) throw new Error(FOTOS_MUDARAM);
 
-  const pessoa = (p) => (p ? { nome: p.nome, documento: p.documento ?? null, assinatura: p.assinatura } : null);
+  const pessoa = (p) => (p ? {
+    nome: p.nome,
+    documento: p.documento ?? null,
+    ...(p.documentoTipo && { documentoTipo: p.documentoTipo }),
+    assinatura: p.assinatura,
+    ...(p.foto && { foto: p.foto }), // foto de quem acompanhou a vistoria (JPEG carimbado)
+  } : null);
   const assinatura = {
     id: novoId('ASS'),
     imovelId,

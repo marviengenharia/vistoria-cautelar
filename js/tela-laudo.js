@@ -2,11 +2,12 @@
 // Dois toques: o 1º gera o PDF; o 2º abre o Compartilhar. No iPhone a folha de compartilhamento
 // só abre se for chamada direto do toque, sem espera antes.
 import {
-  obterImovel, listarFotosDoImovel, listarAssinaturas, obterMeusDados, gravarMeusDados,
+  obterImovel, atualizarImovel, listarFotosDoImovel, listarAssinaturas, obterMeusDados, gravarMeusDados,
 } from './db.js';
 import { SEM_PATOLOGIA } from './dominio.js';
+import { reduzirImagem } from './foto.js';
 import { compartilharArquivos } from './compartilhar.js';
-import { esc, dataHora, mostrarMensagem } from './util.js';
+import { esc, dataHora, mostrarMensagem, abrirTelaCheia } from './util.js';
 
 const ESPERA_DIGITACAO_MS = 400;
 const ROTULO = 'Gerar laudo';
@@ -45,11 +46,115 @@ export async function telaLaudo(conteudo, imovel, { mostrarEstado }) {
       <label class="campo campo-destaque"><span class="rotulo">Seu nome</span>
         <input type="text" name="laudo-nome" autocapitalize="words" autocomplete="off">
         <span class="ajuda">Falta o seu nome em "Meus dados". Ele sai como responsável técnico no laudo.</span></label>` : ''}
+    <details class="bloco" data-bloco="localizacao-projeto">
+      <summary>
+        <span class="bloco-titulo">Localização no projeto</span>
+        <span class="bloco-resumo" id="resumo-localizacao"></span>
+      </summary>
+      <div class="bloco-corpo">
+        <p class="ajuda">Item 10 do laudo. Pode ser anexado depois de fechada a vistoria: print do Google Maps
+          ou do CAD com o imóvel e a distância ao offset do projeto.</p>
+        <div id="imagem-localizacao"></div>
+        <button type="button" class="botao botao-secundario" id="anexar-localizacao">Anexar imagem</button>
+        <button type="button" class="link-perigo" id="remover-localizacao" hidden>Tirar a imagem</button>
+        <input type="file" accept="image/*" id="entrada-localizacao" hidden>
+        <label class="campo"><span class="rotulo">Distância ao offset do projeto (m)</span>
+          <input type="number" name="distanciaOffset" min="0" step="0.1" inputmode="decimal"
+            value="${esc(imovel.distanciaOffset ?? '')}"></label>
+        <button type="button" class="botao botao-largo ok-proximo">OK</button>
+      </div>
+    </details>
     <button type="button" class="botao botao-largo" id="gerar-laudo">${ROTULO}</button>
     <p class="ajuda">O laudo sai em PDF, com as fotos e o termo. Depois de pronto, toque de novo para mandar
       (WhatsApp, Drive, e-mail).</p>`;
 
   const botao = conteudo.querySelector('#gerar-laudo');
+  let urlLocalizacao = null;
+
+  // ----- localização no projeto (imagem + distância) -----
+  function desenharLocalizacao() {
+    if (urlLocalizacao) URL.revokeObjectURL(urlLocalizacao);
+    urlLocalizacao = null;
+    const loc = imovel.localizacao;
+    const lugar = conteudo.querySelector('#imagem-localizacao');
+    if (loc?.imagem) {
+      urlLocalizacao = URL.createObjectURL(loc.imagem);
+      lugar.innerHTML = `<button type="button" class="miniatura-foto miniatura-unica" id="ver-localizacao" aria-label="Ver a imagem inteira"><img src="${urlLocalizacao}" alt=""></button>
+        <p class="ajuda">Anexada em ${dataHora(loc.anexadaEm)}</p>`;
+    } else {
+      lugar.innerHTML = '<p class="ajuda">Nenhuma imagem anexada.</p>';
+    }
+    conteudo.querySelector('#anexar-localizacao').textContent = loc?.imagem ? 'Trocar imagem' : 'Anexar imagem';
+    conteudo.querySelector('#remover-localizacao').hidden = !loc?.imagem;
+    const partes = [
+      loc?.imagem && 'imagem anexada',
+      imovel.distanciaOffset != null && `${String(imovel.distanciaOffset).replace('.', ',')} m do offset`,
+    ].filter(Boolean);
+    const resumo = conteudo.querySelector('#resumo-localizacao');
+    resumo.textContent = partes.length ? partes.join(', ').replace(/^./, (c) => c.toUpperCase()) : 'Falta anexar';
+    resumo.classList.toggle('a-preencher', !partes.length);
+  }
+
+  async function gravarImovel(alteracoes, mensagem) {
+    mostrarEstado('salvando', 'Salvando…');
+    try {
+      imovel = await atualizarImovel(id, alteracoes);
+      geracao += 1; // o PDF que estiver sendo gerado já nasce velho
+      descartarArquivoPronto();
+      mostrarEstado('ok', 'Salvo');
+      desenharLocalizacao();
+      if (mensagem) mostrarMensagem(mensagem);
+    } catch (erro) {
+      console.error(erro);
+      mostrarEstado('erro', 'Erro ao salvar');
+      mostrarMensagem('Não foi possível salvar. Tente de novo.', 'erro');
+    }
+  }
+
+  const entradaLocalizacao = conteudo.querySelector('#entrada-localizacao');
+  conteudo.querySelector('#anexar-localizacao').addEventListener('click', () => entradaLocalizacao.click());
+  entradaLocalizacao.addEventListener('change', async () => {
+    const arquivo = entradaLocalizacao.files[0];
+    entradaLocalizacao.value = '';
+    if (!arquivo) return;
+    const anexar = conteudo.querySelector('#anexar-localizacao');
+    anexar.disabled = true;
+    anexar.textContent = 'Preparando a imagem…';
+    try {
+      const { imagem, hash } = await reduzirImagem(arquivo);
+      await gravarImovel({ localizacao: { imagem, hash, anexadaEm: new Date().toISOString() } }, 'Imagem anexada.');
+    } catch (erro) {
+      console.error(erro);
+      mostrarMensagem(erro.message, 'erro');
+      desenharLocalizacao();
+    } finally {
+      anexar.disabled = false;
+    }
+  });
+  conteudo.querySelector('#remover-localizacao').addEventListener('click', async () => {
+    if (!confirm('Tirar a imagem de localização deste laudo?')) return;
+    await gravarImovel({ localizacao: null }, 'Imagem retirada.');
+  });
+  conteudo.addEventListener('click', (e) => {
+    if (e.target.closest('#ver-localizacao') && imovel.localizacao?.imagem) abrirTelaCheia(imovel.localizacao.imagem);
+    const ok = e.target.closest('.ok-proximo');
+    if (ok) ok.closest('details.bloco').open = false;
+  });
+  let temporizadorDistancia = null;
+  let distanciaPendente;
+  const gravarDistancia = () => {
+    clearTimeout(temporizadorDistancia);
+    if (distanciaPendente === undefined) return Promise.resolve();
+    const valorDigitado = distanciaPendente;
+    distanciaPendente = undefined;
+    return gravarImovel({ distanciaOffset: valorDigitado });
+  };
+  conteudo.querySelector('input[name="distanciaOffset"]').addEventListener('input', (e) => {
+    distanciaPendente = e.target.value === '' ? null : Number(e.target.value);
+    mostrarEstado('salvando', 'Salvando…');
+    clearTimeout(temporizadorDistancia);
+    temporizadorDistancia = setTimeout(gravarDistancia, ESPERA_DIGITACAO_MS);
+  });
   const entradaNome = conteudo.querySelector('input[name="laudo-nome"]');
 
   const temNome = () => Boolean(meusDados.nome.trim());
@@ -115,6 +220,7 @@ export async function telaLaudo(conteudo, imovel, { mostrarEstado }) {
     gerando = true;
     botao.disabled = true;
     botao.textContent = 'Gerando…';
+    await gravarDistancia(); // antes de marcar a geração: gravar o imóvel descarta o PDF em preparo
     const minha = ++geracao;
     try {
       await gravarNome();
@@ -151,11 +257,14 @@ export async function telaLaudo(conteudo, imovel, { mostrarEstado }) {
   });
 
   await desenharResumo();
+  desenharLocalizacao();
   atualizarBotao();
 
   const sair = async () => {
     pronto = null;
     await gravarNome();
+    await gravarDistancia();
+    if (urlLocalizacao) URL.revokeObjectURL(urlLocalizacao);
   };
   sair.descartarArquivoPronto = () => {
     geracao += 1;

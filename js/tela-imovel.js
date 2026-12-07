@@ -6,7 +6,7 @@ import {
 } from './db.js';
 import {
   STATUS, LADOS, CONDICOES_OCUPANTE, USOS, ESTRUTURAS, COBERTURAS, FUNDACOES, IDADES,
-  CONSERVACOES, FOTO_ASSINADA, rotuloDe,
+  CONSERVACOES, FOTO_ASSINADA, INSTRUMENTOS, AREAS_IMOVEL, rotuloDe,
 } from './dominio.js';
 import { capturarGps } from './gps.js';
 import { prepararFoto } from './foto.js';
@@ -34,6 +34,15 @@ function chips(nome, opcoes, atual) {
   return `<div class="chips">${opcoes.map((o) => `
     <label class="chip">
       <input type="radio" name="${nome}" value="${o.valor}" ${o.valor === atual ? 'checked' : ''}>
+      <span>${o.rotulo}</span>
+    </label>`).join('')}</div>`;
+}
+
+function marcas(nome, opcoes, atuais) {
+  const lista = atuais ?? [];
+  return `<div class="chips">${opcoes.map((o) => `
+    <label class="chip">
+      <input type="checkbox" name="${nome}" value="${o.valor}" ${lista.includes(o.valor) ? 'checked' : ''}>
       <span>${o.rotulo}</span>
     </label>`).join('')}</div>`;
 }
@@ -151,6 +160,21 @@ const BLOCOS = [
       ${campo('Fundação aparente', selecao('fundacao', FUNDACOES, im.fundacao))}
       ${campo('Idade aparente', selecao('idadeAparente', IDADES, im.idadeAparente))}
       ${grupo('Estado de conservação', chips('conservacao', CONSERVACOES, im.conservacao))}`,
+  },
+  {
+    id: 'vistoria',
+    titulo: 'Vistoria',
+    resumo: (im) => frase(
+      (im.areasVistoriadas ?? []).length
+        && `${im.areasVistoriadas.length} ${im.areasVistoriadas.length === 1 ? 'área vistoriada' : 'áreas vistoriadas'}`,
+      (im.instrumentos ?? []).length
+        && `${im.instrumentos.length} ${im.instrumentos.length === 1 ? 'instrumento' : 'instrumentos'}`
+    ),
+    html: (im) => `
+      ${grupo('Áreas vistoriadas', marcas('areasVistoriadas', AREAS_IMOVEL, im.areasVistoriadas))}
+      ${campo('Observação sobre as áreas', `<textarea name="areasObservacao" rows="3" placeholder="Ex.: não acessamos o segundo pavimento pois o morador estava ausente">${esc(im.areasObservacao ?? '')}</textarea>`,
+        'Anote aqui o que não foi possível vistoriar e por quê.')}
+      ${grupo('Instrumentos de medição usados', marcas('instrumentos', INSTRUMENTOS, im.instrumentos))}`,
   },
   {
     id: 'observacoes',
@@ -397,13 +421,18 @@ export async function telaImovel(raiz, id, aba) {
 
     form.addEventListener('input', (e) => {
       const alvo = e.target;
-      if (!alvo.name || alvo.type === 'radio' || alvo.tagName === 'SELECT') return;
+      if (!alvo.name || alvo.type === 'radio' || alvo.type === 'checkbox' || alvo.tagName === 'SELECT') return;
       agendar(alvo.name, lerValor(alvo));
     });
 
     form.addEventListener('change', (e) => {
       const alvo = e.target;
       if (!alvo.name) return;
+      if (alvo.type === 'checkbox') { // lista de marcas: grava todas as marcadas do grupo
+        const marcadas = [...form.querySelectorAll(`input[name="${alvo.name}"]:checked`)].map((c) => c.value);
+        agendar(alvo.name, marcadas, true);
+        return;
+      }
       agendar(alvo.name, lerValor(alvo), alvo.type === 'radio' || alvo.tagName === 'SELECT');
     });
 
